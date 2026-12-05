@@ -10,6 +10,7 @@ import type Stripe from "stripe";
 import {
   collectionProductTable,
   collectionTable,
+  collectionTranslationTable,
   discountAttemptTable,
   discountCodeTable,
   discountTable,
@@ -24,6 +25,7 @@ import {
   createTestVariant,
   expectDefined,
   expectNoDrift,
+  LOCALE,
   mockStripe,
   randomLowerString,
   runBlocked,
@@ -69,6 +71,7 @@ describe.concurrent("Checkout with a discount code", () => {
       userId,
       items,
       shippingAddress,
+      locale: LOCALE,
       discountCode,
     });
 
@@ -257,10 +260,14 @@ describe.concurrent("Checkout with a discount code", () => {
       .where(eq(productTable.id, byCategory.productId));
     expectDefined(category);
     const collectionId = Bun.randomUUIDv7();
-    await testDb.db.insert(collectionTable).values({
-      id: collectionId,
-      handle: `c-${randomLowerString()}`,
-      name: "collection",
+    await testDb.db.transaction(async (tx) => {
+      await tx.insert(collectionTable).values({ id: collectionId });
+      await tx.insert(collectionTranslationTable).values({
+        collectionId,
+        locale: LOCALE,
+        handle: `c-${randomLowerString()}`,
+        name: "collection",
+      });
     });
     await testDb.db.insert(collectionProductTable).values({
       collectionId,
@@ -781,6 +788,7 @@ describe.concurrent("Checkout with a discount code", () => {
         ip: from,
         items: [{ variantId: variant.id, quantity: 1 }],
         shippingAddress,
+        locale: LOCALE,
         discountCode: code(),
       });
     const outcomes = await Promise.all(

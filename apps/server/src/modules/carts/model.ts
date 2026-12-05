@@ -48,9 +48,11 @@ export const mergeBody = t.Object(
 );
 export type mergeBody = UnwrapSchema<typeof mergeBody>;
 
-export const checkoutBody = t.Pick(orderCheckoutBody, ["shippingAddress"], {
-  additionalProperties: false,
-});
+export const checkoutBody = t.Pick(
+  orderCheckoutBody,
+  ["shippingAddress", "locale"],
+  { additionalProperties: false },
+);
 export type checkoutBody = UnwrapSchema<typeof checkoutBody>;
 
 export const LineIssue = t.Union([

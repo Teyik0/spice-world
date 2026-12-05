@@ -14,6 +14,7 @@ import {
   createTestVariant,
   expectDefined,
   expectNoDrift,
+  LOCALE,
   mockStripe,
   shippingAddress,
   stockOf,
@@ -43,6 +44,7 @@ describe.concurrent("order refunds", () => {
       userId,
       items: [{ variantId: variant.id, quantity }],
       shippingAddress,
+      locale: LOCALE,
     });
     if (result instanceof Error) {
       throw result;

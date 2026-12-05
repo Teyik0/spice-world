@@ -1,10 +1,11 @@
 import type { db, Tx } from "@spice-world/server/lib/db";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import type { orderItemTable } from "../../../../drizzle/schema";
 import {
   inventoryTable,
   productTable,
+  productTranslationTable,
   productVariantTable,
   variantInventoryTable,
 } from "../../../../drizzle/schema";
@@ -28,20 +29,31 @@ export type CartLine = Omit<
   stock: { inventoryId: string; quantityPerUnit: number }[];
 };
 
-export const readCart = (tx: Tx | typeof db, variantIds: string[]) =>
+export const readCart = (
+  tx: Tx | typeof db,
+  variantIds: string[],
+  locale: string,
+) =>
   tx
     .select({
       id: productVariantTable.id,
       sku: productVariantTable.sku,
-      label: variantLabel,
+      label: variantLabel(locale),
       price: productVariantTable.price,
       currency: productVariantTable.currency,
       productId: productTable.id,
-      productName: productTable.name,
+      productName: productTranslationTable.name,
       productStatus: productTable.status,
     })
     .from(productVariantTable)
     .innerJoin(productTable, eq(productTable.id, productVariantTable.productId))
+    .innerJoin(
+      productTranslationTable,
+      and(
+        eq(productTranslationTable.productId, productTable.id),
+        eq(productTranslationTable.locale, locale),
+      ),
+    )
     .where(inArray(productVariantTable.id, variantIds));
 
 export const readStock = (tx: Tx | typeof db, variantIds: string[]) =>

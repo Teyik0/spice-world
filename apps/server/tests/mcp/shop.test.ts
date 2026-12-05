@@ -6,6 +6,7 @@ import {
   shopMcpResourceUrl,
 } from "@spice-world/server/lib/env";
 import { cartRouter } from "@spice-world/server/modules/carts";
+import { localeRouter } from "@spice-world/server/modules/locales";
 import { aiRouter } from "@spice-world/server/modules/mcp";
 import { ordersRouter } from "@spice-world/server/modules/orders";
 import { productsRouter } from "@spice-world/server/modules/products";
@@ -23,10 +24,15 @@ import {
   createSessionCookie,
   createTestVariant,
   expectDefined,
+  LOCALE,
 } from "../utils/helper";
 
 const app = aiRouter(
-  new Elysia().use(productsRouter).use(ordersRouter).use(cartRouter),
+  new Elysia()
+    .use(localeRouter)
+    .use(productsRouter)
+    .use(ordersRouter)
+    .use(cartRouter),
 );
 
 await auth.api.signJWT({ body: { payload: { sub: "jwks" } } });
@@ -229,6 +235,7 @@ describe.concurrent("shop MCP", () => {
       "get_cart",
       "get_product",
       "get_product_by_slug",
+      "list_languages",
       "list_product_comments",
       "list_products",
       "update_cart",
@@ -237,7 +244,10 @@ describe.concurrent("shop MCP", () => {
     const variant = await createTestVariant(testDb, { price: 800 });
     const call = await rpc(shopMcpResourceUrl, token, "tools/call", {
       name: "update_cart",
-      arguments: { items: { set: [{ variantId: variant.id, quantity: 2 }] } },
+      arguments: {
+        locale: LOCALE,
+        items: { set: [{ variantId: variant.id, quantity: 2 }] },
+      },
     });
     const called = (await call.json()) as {
       result: { isError: boolean; content: [{ text: string }] };
@@ -248,7 +258,9 @@ describe.concurrent("shop MCP", () => {
     });
 
     const shopper = treaty(cartRouter, { headers: { cookie } });
-    const { data } = await shopper.account.cart.get();
+    const { data } = await shopper.account.cart.get({
+      query: { locale: LOCALE },
+    });
     expect(data).toMatchObject({ lines: [{ addedBy: clientId }] });
   });
 
@@ -262,7 +274,7 @@ describe.concurrent("shop MCP", () => {
     const { token } = await connectCustomer("shop:read", "admin");
     const call = await rpc(shopMcpResourceUrl, token, "tools/call", {
       name: "list_products",
-      arguments: { sortBy: "stock" },
+      arguments: { locale: LOCALE, sortBy: "stock" },
     });
     const called = (await call.json()) as {
       result: { isError: boolean; content: [{ text: string }] };
@@ -290,7 +302,10 @@ describe.concurrent("shop MCP", () => {
     const variant = await createTestVariant(testDb);
     const call = await rpc(shopMcpResourceUrl, token, "tools/call", {
       name: "update_cart",
-      arguments: { items: { set: [{ variantId: variant.id, quantity: 1 }] } },
+      arguments: {
+        locale: LOCALE,
+        items: { set: [{ variantId: variant.id, quantity: 1 }] },
+      },
     });
     expect(call.status).toBe(403);
     expect(call.headers.get("www-authenticate")).toContain("shop:write");

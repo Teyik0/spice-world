@@ -11,6 +11,7 @@ import {
   createTestVariant,
   expectDefined,
   expectNoDrift,
+  LOCALE,
   mockStripe,
   shippingAddress,
   stockOf,
@@ -34,6 +35,7 @@ describe("Expired checkout reconciliation", () => {
       userId,
       items: [{ variantId, quantity: 1 }],
       shippingAddress,
+      locale: LOCALE,
     });
     if (result instanceof Error) {
       throw result;

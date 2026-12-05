@@ -4,13 +4,14 @@ import { treaty } from "@elysia/eden";
 import { discountRouter } from "@spice-world/server/modules/discounts";
 import type * as DiscountModel from "@spice-world/server/modules/discounts/model";
 import { orderService } from "@spice-world/server/modules/orders/service";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import {
   collectionTable,
+  collectionTranslationTable,
   discountCodeTable,
   discountTable,
-  productTable,
+  productTranslationTable,
 } from "../drizzle/schema";
 import { testDb } from "./setup";
 import {
@@ -20,6 +21,7 @@ import {
   createTestVariant,
   expectDefined,
   expectNoDrift,
+  LOCALE,
   mockStripe,
   randomLowerString,
   runBlocked,
@@ -176,9 +178,14 @@ describe.concurrent("Discount routes", () => {
       ],
     });
     const [product] = await testDb.db
-      .select({ name: productTable.name })
-      .from(productTable)
-      .where(eq(productTable.id, other.productId));
+      .select({ name: productTranslationTable.name })
+      .from(productTranslationTable)
+      .where(
+        and(
+          eq(productTranslationTable.productId, other.productId),
+          eq(productTranslationTable.locale, LOCALE),
+        ),
+      );
     expect(created.targets).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: "variant", id: variant.id }),
@@ -298,6 +305,7 @@ describe.concurrent("Discount routes", () => {
       userId: await createTestUser(testDb),
       items: [{ variantId: variant.id, quantity: 1 }],
       shippingAddress,
+      locale: LOCALE,
       discountCode: used.code,
     });
     expect(order).not.toBeInstanceOf(Error);
@@ -349,10 +357,14 @@ describe.concurrent("Discount routes", () => {
 
   test("replacing the targets while one is deleted fails cleanly instead of deadlocking", async () => {
     const collectionId = Bun.randomUUIDv7();
-    await testDb.db.insert(collectionTable).values({
-      id: collectionId,
-      handle: `c-${randomLowerString()}`,
-      name: "collection",
+    await testDb.db.transaction(async (tx) => {
+      await tx.insert(collectionTable).values({ id: collectionId });
+      await tx.insert(collectionTranslationTable).values({
+        collectionId,
+        locale: LOCALE,
+        handle: `c-${randomLowerString()}`,
+        name: "collection",
+      });
     });
     const created = await create({
       appliesTo: "ITEMS",
@@ -380,6 +392,7 @@ describe.concurrent("Discount routes", () => {
       userId: await createTestUser(testDb),
       items: [{ variantId: (await createTestVariant(testDb)).id, quantity: 1 }],
       shippingAddress,
+      locale: LOCALE,
       discountCode: created.codes[0]?.code,
     });
     expect(order).toMatchObject({ code: "DISCOUNT_NOT_APPLICABLE" });

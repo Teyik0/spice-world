@@ -16,6 +16,7 @@ import {
   createTestVariant,
   expectDefined,
   insertVariant,
+  LOCALE,
   mockStripe,
   randomLowerString,
   shippingAddress,
@@ -65,12 +66,18 @@ describe.concurrent("cart", () => {
   test("sets a line idempotently and prices it", async () => {
     const api = await shopper();
     const variant = await createTestVariant(testDb, { price: 1200 });
-    await api.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 2 }] },
-    });
-    const { data, error } = await api.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 2 }] },
-    });
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 2 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
+    const { data, error } = await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 2 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     expect(error).toBeNull();
     expect(data).toMatchObject({
       lines: [
@@ -98,23 +105,29 @@ describe.concurrent("cart", () => {
       createTestVariant(testDb, { price: 500 }),
       createTestVariant(testDb, { stock: 1 }),
     ]);
-    await api.account.cart.patch({
-      items: {
-        set: [
-          { variantId: cumin.id, quantity: 1 },
-          { variantId: paprika.id, quantity: 2 },
-        ],
+    await api.account.cart.patch(
+      {
+        items: {
+          set: [
+            { variantId: cumin.id, quantity: 1 },
+            { variantId: paprika.id, quantity: 2 },
+          ],
+        },
       },
-    });
-    const refused = await api.account.cart.patch({
-      items: {
-        set: [
-          { variantId: cumin.id, quantity: 4 },
-          { variantId: scarce.id, quantity: 2 },
-        ],
-        remove: [paprika.id],
+      { query: { locale: LOCALE } },
+    );
+    const refused = await api.account.cart.patch(
+      {
+        items: {
+          set: [
+            { variantId: cumin.id, quantity: 4 },
+            { variantId: scarce.id, quantity: 2 },
+          ],
+          remove: [paprika.id],
+        },
       },
-    });
+      { query: { locale: LOCALE } },
+    );
     expect(refused.error).toMatchObject({
       status: 409,
       value: {
@@ -122,7 +135,7 @@ describe.concurrent("cart", () => {
         detail: `Insufficient stock for variant ${scarce.id}`,
       },
     });
-    const unchanged = await api.account.cart.get();
+    const unchanged = await api.account.cart.get({ query: { locale: LOCALE } });
     expect(
       unchanged.data?.lines.map(({ variantId, quantity }) => ({
         variantId,
@@ -135,12 +148,15 @@ describe.concurrent("cart", () => {
       ]),
     );
     expect(unchanged.data?.lines).toHaveLength(2);
-    const { data } = await api.account.cart.patch({
-      items: {
-        set: [{ variantId: cumin.id, quantity: 4 }],
-        remove: [paprika.id],
+    const { data } = await api.account.cart.patch(
+      {
+        items: {
+          set: [{ variantId: cumin.id, quantity: 4 }],
+          remove: [paprika.id],
+        },
       },
-    });
+      { query: { locale: LOCALE } },
+    );
     expect(
       data?.lines.map(({ variantId, quantity }) => ({ variantId, quantity })),
     ).toEqual([{ variantId: cumin.id, quantity: 4 }]);
@@ -149,18 +165,21 @@ describe.concurrent("cart", () => {
   test("refuses a variant named twice in one patch", async () => {
     const api = await shopper();
     const variant = await createTestVariant(testDb);
-    const { error } = await api.account.cart.patch({
-      items: {
-        set: [{ variantId: variant.id, quantity: 1 }],
-        remove: [variant.id],
+    const { error } = await api.account.cart.patch(
+      {
+        items: {
+          set: [{ variantId: variant.id, quantity: 1 }],
+          remove: [variant.id],
+        },
       },
-    });
+      { query: { locale: LOCALE } },
+    );
     expect(error).toMatchObject({ status: 422 });
   });
 
   test("reports an empty cart as blocked", async () => {
     const api = await shopper();
-    const { data } = await api.account.cart.get();
+    const { data } = await api.account.cart.get({ query: { locale: LOCALE } });
     expect(data).toMatchObject({
       lines: [],
       totalAmount: 500,
@@ -174,35 +193,47 @@ describe.concurrent("cart", () => {
       createTestVariant(testDb, { status: "DRAFT" }),
       createTestVariant(testDb, { stock: 3 }),
     ]);
-    const unpublished = await api.account.cart.patch({
-      items: { set: [{ variantId: draft.id, quantity: 1 }] },
-    });
+    const unpublished = await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: draft.id, quantity: 1 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     expect(unpublished.error).toMatchObject({
       status: 409,
       value: { code: "VARIANT_NOT_AVAILABLE" },
     });
-    const missing = await api.account.cart.patch({
-      items: { set: [{ variantId: Bun.randomUUIDv7(), quantity: 1 }] },
-    });
+    const missing = await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: Bun.randomUUIDv7(), quantity: 1 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     expect(missing.error).toMatchObject({
       value: { code: "VARIANT_NOT_AVAILABLE" },
     });
-    const short = await api.account.cart.patch({
-      items: { set: [{ variantId: scarce.id, quantity: 4 }] },
-    });
+    const short = await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: scarce.id, quantity: 4 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     expect(short.error).toMatchObject({
       value: { code: "INSUFFICIENT_STOCK" },
     });
-    const { data } = await api.account.cart.get();
+    const { data } = await api.account.cart.get({ query: { locale: LOCALE } });
     expect(data?.lines).toEqual([]);
   });
 
   test("follows product changes without a copy to refresh", async () => {
     const api = await shopper();
     const variant = await createTestVariant(testDb, { price: 1000 });
-    await api.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 1 }] },
-    });
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 1 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
 
     const repriced = await productService.patch({
       id: variant.productId,
@@ -210,7 +241,9 @@ describe.concurrent("cart", () => {
       variants: { update: [{ id: variant.id, price: 1500 }] },
     });
     expect(repriced).not.toBeInstanceOf(Error);
-    const afterPrice = await api.account.cart.get();
+    const afterPrice = await api.account.cart.get({
+      query: { locale: LOCALE },
+    });
     expect(afterPrice.data).toMatchObject({
       lines: [{ unitPrice: 1500, totalPrice: 1500, issue: null }],
       subtotalAmount: 1500,
@@ -222,7 +255,9 @@ describe.concurrent("cart", () => {
       status: "ARCHIVED",
     });
     expect(archived).not.toBeInstanceOf(Error);
-    const afterArchive = await api.account.cart.get();
+    const afterArchive = await api.account.cart.get({
+      query: { locale: LOCALE },
+    });
     expect(afterArchive.data).toMatchObject({
       lines: [{ variantId: variant.id, issue: "UNAVAILABLE" }],
       subtotalAmount: 0,
@@ -230,25 +265,34 @@ describe.concurrent("cart", () => {
     });
 
     await productService.delete({ id: variant.productId });
-    const afterDelete = await api.account.cart.get();
+    const afterDelete = await api.account.cart.get({
+      query: { locale: LOCALE },
+    });
     expect(afterDelete.data?.lines).toEqual([]);
   });
 
   test("flags a line whose stock dropped after it was added", async () => {
     const api = await shopper();
     const variant = await createTestVariant(testDb, { stock: 5 });
-    await api.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 5 }] },
-    });
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 5 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     const other = await shopper();
-    await other.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 2 }] },
-    });
+    await other.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 2 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     const { data: placed } = await other.account.cart.checkout.post({
       shippingAddress,
+      locale: LOCALE,
     });
     expectDefined(placed);
-    const { data } = await api.account.cart.get();
+    const { data } = await api.account.cart.get({ query: { locale: LOCALE } });
     expect(data).toMatchObject({
       lines: [{ issue: "INSUFFICIENT_STOCK" }],
       blockedBy: `Insufficient stock for variant ${variant.id}`,
@@ -264,15 +308,24 @@ describe.concurrent("cart", () => {
       appliesTo: "ORDER",
       minSubtotal: 3000,
     });
-    await api.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 1 }] },
-    });
-    const unknown = await api.account.cart.patch({ discountCode: "NOPE-404" });
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 1 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
+    const unknown = await api.account.cart.patch(
+      { discountCode: "NOPE-404" },
+      { query: { locale: LOCALE } },
+    );
     expect(unknown.error).toMatchObject({
       status: 404,
       value: { code: "DISCOUNT_CODE_NOT_FOUND" },
     });
-    const kept = await api.account.cart.patch({ discountCode: code });
+    const kept = await api.account.cart.patch(
+      { discountCode: code },
+      { query: { locale: LOCALE } },
+    );
     expect(kept.data).toMatchObject({
       discount: {
         code,
@@ -281,9 +334,12 @@ describe.concurrent("cart", () => {
       discountAmount: 0,
       blockedBy: "This code needs 3000 cents of eligible items",
     });
-    const { data } = await api.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 3 }] },
-    });
+    const { data } = await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 3 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     expect(data).toMatchObject({
       discount: { code, problem: null },
       lines: [{ discountAmount: 300 }],
@@ -292,7 +348,10 @@ describe.concurrent("cart", () => {
       totalAmount: 3200,
       blockedBy: null,
     });
-    const removed = await api.account.cart.patch({ discountCode: null });
+    const removed = await api.account.cart.patch(
+      { discountCode: null },
+      { query: { locale: LOCALE } },
+    );
     expect(removed.data).toMatchObject({ discount: null, discountAmount: 0 });
   });
 
@@ -303,16 +362,25 @@ describe.concurrent("cart", () => {
       createTestVariant(testDb),
       createTestVariant(testDb, { status: "DRAFT" }),
     ]);
-    await api.account.cart.patch({
-      items: { set: [{ variantId: cumin.id, quantity: 2 }] },
-    });
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: cumin.id, quantity: 2 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     const guest = [
       { variantId: cumin.id, quantity: 1 },
       { variantId: paprika.id, quantity: 3 },
       { variantId: draft.id, quantity: 1 },
     ];
-    const first = await api.account.cart.merge.post({ items: guest });
-    const second = await api.account.cart.merge.post({ items: guest });
+    const first = await api.account.cart.merge.post(
+      { items: guest },
+      { query: { locale: LOCALE } },
+    );
+    const second = await api.account.cart.merge.post(
+      { items: guest },
+      { query: { locale: LOCALE } },
+    );
     expect(first.data?.skipped).toEqual([draft.id]);
     expect(second.data).toEqual(first.data);
     expect(
@@ -341,13 +409,19 @@ describe.concurrent("cart", () => {
     );
     const [last, ...hundred] = variants;
     expectDefined(last);
-    const merged = await api.account.cart.merge.post({
-      items: hundred.map(({ id }) => ({ variantId: id, quantity: 1 })),
-    });
+    const merged = await api.account.cart.merge.post(
+      {
+        items: hundred.map(({ id }) => ({ variantId: id, quantity: 1 })),
+      },
+      { query: { locale: LOCALE } },
+    );
     expect(merged.data?.cart.lines).toHaveLength(100);
-    const { error } = await api.account.cart.patch({
-      items: { set: [{ variantId: last.id, quantity: 1 }] },
-    });
+    const { error } = await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: last.id, quantity: 1 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     expect(error).toMatchObject({ status: 409, value: { code: "CART_FULL" } });
   });
 
@@ -359,13 +433,16 @@ describe.concurrent("cart", () => {
     ]);
     const patches = await Promise.all(
       Array.from({ length: 6 }, (_, index) =>
-        api.account.cart.patch({
-          items: {
-            set: (index % 2 ? [cumin, paprika] : [paprika, cumin]).map(
-              ({ id }) => ({ variantId: id, quantity: index + 1 }),
-            ),
+        api.account.cart.patch(
+          {
+            items: {
+              set: (index % 2 ? [cumin, paprika] : [paprika, cumin]).map(
+                ({ id }) => ({ variantId: id, quantity: index + 1 }),
+              ),
+            },
           },
-        }),
+          { query: { locale: LOCALE } },
+        ),
       ),
     );
     expect(patches.map(({ error }) => error)).toEqual(
@@ -382,28 +459,44 @@ describe.concurrent("cart", () => {
       appliesTo: "ORDER",
       oncePerCustomer: true,
     });
-    await api.account.cart.patch({
-      items: { set: [{ variantId: variant.id, quantity: 1 }] },
-      discountCode: code,
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: variant.id, quantity: 1 }] },
+        discountCode: code,
+      },
+      { query: { locale: LOCALE } },
+    );
+    const first = await api.account.cart.checkout.post({
+      shippingAddress,
+      locale: LOCALE,
     });
-    const first = await api.account.cart.checkout.post({ shippingAddress });
     expectDefined(first.data);
-    const { data: held } = await api.account.cart.get();
+    const { data: held } = await api.account.cart.get({
+      query: { locale: LOCALE },
+    });
     expect(held?.discount?.problem).toBeString();
 
     await testDb.db
       .update(orderTable)
       .set({ createdAt: sql`now() - interval '1 minute'` })
       .where(eq(orderTable.id, first.data.order.id));
-    const { data: released } = await api.account.cart.get();
+    const { data: released } = await api.account.cart.get({
+      query: { locale: LOCALE },
+    });
     expect(released).toMatchObject({
       discount: { code, problem: null },
       discountAmount: 500,
       blockedBy: null,
     });
-    const reapplied = await api.account.cart.patch({ discountCode: code });
+    const reapplied = await api.account.cart.patch(
+      { discountCode: code },
+      { query: { locale: LOCALE } },
+    );
     expect(reapplied.error).toBeNull();
-    const second = await api.account.cart.checkout.post({ shippingAddress });
+    const second = await api.account.cart.checkout.post({
+      shippingAddress,
+      locale: LOCALE,
+    });
     expect(second.error).toBeNull();
     expect(second.data?.order).toMatchObject({
       discountCode: code,
@@ -422,21 +515,36 @@ describe.concurrent("cart", () => {
       value: 500,
       appliesTo: "ORDER",
     });
-    const empty = await api.account.cart.checkout.post({ shippingAddress });
+    const empty = await api.account.cart.checkout.post({
+      shippingAddress,
+      locale: LOCALE,
+    });
     expect(empty.error).toMatchObject({
       status: 409,
       value: { code: "CART_EMPTY" },
     });
-    await api.account.cart.patch({
-      items: { set: [{ variantId: kept.id, quantity: 3 }] },
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: kept.id, quantity: 3 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: bought.id, quantity: 1 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
+    await api.account.cart.patch(
+      { discountCode: code },
+      { query: { locale: LOCALE } },
+    );
+    const { data: priced } = await api.account.cart.get({
+      query: { locale: LOCALE },
     });
-    await api.account.cart.patch({
-      items: { set: [{ variantId: bought.id, quantity: 1 }] },
-    });
-    await api.account.cart.patch({ discountCode: code });
-    const { data: priced } = await api.account.cart.get();
     const { data, error } = await api.account.cart.checkout.post({
       shippingAddress,
+      locale: LOCALE,
     });
     expect(error).toBeNull();
     expectDefined(data);
@@ -446,16 +554,19 @@ describe.concurrent("cart", () => {
       discountAmount: 500,
     });
 
-    await api.account.cart.patch({
-      items: { set: [{ variantId: kept.id, quantity: 5 }] },
-    });
+    await api.account.cart.patch(
+      {
+        items: { set: [{ variantId: kept.id, quantity: 5 }] },
+      },
+      { query: { locale: LOCALE } },
+    );
     await orderService.handleOrderPaid(
       data.order.stripeSessionId,
       data.order.id,
       `pi_${data.order.id}`,
       data.order.totalAmount,
     );
-    const after = await api.account.cart.get();
+    const after = await api.account.cart.get({ query: { locale: LOCALE } });
     expect(after.data).toMatchObject({
       lines: [{ variantId: kept.id, quantity: 2 }],
       discount: null,
