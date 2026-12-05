@@ -130,6 +130,22 @@ export class ProductStockShared extends HTTPError.id(
     "Another product draws from a stock this product owns: release it (inventories.release) before deleting this product";
 }
 
+export class VariantInPack extends HTTPError.id("VARIANT_IN_PACK", "Conflict") {
+  static readonly constraints = ["23503:VariantComponent_componentId_fkey"];
+  override readonly detail =
+    "Packs hold this variant: take it out of them before deleting it";
+}
+
+export class InvalidComponent extends HTTPError.id(
+  "INVALID_COMPONENT",
+  "Bad Request",
+) {
+  static readonly constraints = ["23514:VariantComponent_product_check"];
+  constructor(detail = "A pack holds variants of other products only") {
+    super(detail);
+  }
+}
+
 export class StockNameTaken extends HTTPError.id(
   "STOCK_NAME_ALREADY_EXISTS",
   "Conflict",

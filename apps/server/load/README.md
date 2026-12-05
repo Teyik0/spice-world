@@ -18,7 +18,7 @@ Resets the catalog and orders (identities included), then seeds a fine-food spic
   - one shared MASS stock for products whose variants carry a `poids` value (`VariantInventory.quantityPerUnit` from the weight)
   - one stock per `récolte` value for half the products of piments and vanilles
   - kits (~5%): each variant also draws one unit from a shared, ownerless packaging stock (`sachet kraft`, `bocal en verre`, `coffret cadeau`)
-  - bundles (~2%): each variant draws from the stocks of two other products
+  - bundles (~2%): each variant holds one variant of two other products (`VariantComponent`), tracked or not, and draws from their stocks through them
   - untracked (~3%): variants without stock
 - 1 customer per product (100,000) and a dev admin (`admin@seed.spiceworld.test` / `spice-world-admin`, two-factor setup on first sign-in), all under `@seed.spiceworld.test` and recreated on each run; other users are kept
 - 0.6 order per product (60,000) over the last 90 days, priced by `priceCart`, each placed by one of the buyers (one customer in three, so two thirds of the accounts never order) and for products that existed at that time: paid, fulfilled, shipped, delivered, cancelled and refunded orders. `onHand` is the stock left today, after the past sales; paid orders reserve their stock on top of it. No PENDING order: its fake Stripe session could never be cancelled or reconciled

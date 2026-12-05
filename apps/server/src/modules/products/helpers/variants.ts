@@ -9,6 +9,7 @@ import {
   orderItemTable,
   orderTable,
   productVariantTable,
+  variantComponentTable,
   variantInventoryTable,
 } from "../../../../drizzle/schema";
 import { VariantReserved } from "../errors";
@@ -65,11 +66,32 @@ export async function linkStock(
   }
 }
 
+export async function linkComponents(
+  tx: Tx,
+  productId: string,
+  variants: { id: string; components?: ProductModel.componentLink[] | null }[],
+  owners: Map<string, string>,
+) {
+  const links = variants.flatMap(({ id, components }) =>
+    (components ?? []).map(({ variantId, quantity }) => ({
+      variantId: id,
+      productId,
+      componentId: variantId,
+      componentProductId: owners.get(variantId) as string,
+      quantity,
+    })),
+  );
+  if (links.length) {
+    await tx.insert(variantComponentTable).values(links);
+  }
+}
+
 export async function insertVariants(
   tx: Tx,
   productId: string,
   variants: NonNullable<ProductModel.variantOperations["create"]>,
   refs: StockRefs,
+  owners: Map<string, string>,
 ) {
   const rows = variants.map((variant) => ({
     ...variant,
@@ -81,9 +103,12 @@ export async function insertVariants(
   }
   await tx
     .insert(productVariantTable)
-    .values(rows.map(({ attributeValueIds, stock, ...row }) => row));
+    .values(
+      rows.map(({ attributeValueIds, stock, components, ...row }) => row),
+    );
   await linkAttributeValues(tx, rows);
   await linkStock(tx, productId, rows, refs);
+  await linkComponents(tx, productId, rows, owners);
 }
 
 export async function pendingVariants(tx: Tx, variantIds: string[]) {
@@ -104,7 +129,10 @@ export async function pendingVariants(tx: Tx, variantIds: string[]) {
 
 export async function lockVariants(tx: Tx, where: SQL | undefined) {
   return await tx
-    .select({ id: productVariantTable.id })
+    .select({
+      id: productVariantTable.id,
+      productId: productVariantTable.productId,
+    })
     .from(productVariantTable)
     .where(where)
     .orderBy(asc(productVariantTable.id))
@@ -154,5 +182,16 @@ export async function updateVariants(
       ),
     );
   }
-  return restocked;
+  const recomposed = updates.filter(
+    ({ components }) => components !== undefined,
+  );
+  if (recomposed.length) {
+    await tx.delete(variantComponentTable).where(
+      inArray(
+        variantComponentTable.variantId,
+        recomposed.map(({ id }) => id),
+      ),
+    );
+  }
+  return { restocked, recomposed };
 }
