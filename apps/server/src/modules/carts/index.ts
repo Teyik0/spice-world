@@ -7,6 +7,7 @@ import {
 import { drizzleErrorPlugin } from "@spice-world/server/plugins/drizzle.plugin";
 import { Elysia } from "elysia";
 
+import * as LocaleModel from "../locales/model";
 import { mcpPlugin } from "../mcp/tools";
 import * as OrderModel from "../orders/model";
 import * as CartModel from "./model";
@@ -25,6 +26,7 @@ export const cartRouter = new Elysia({
     "/",
     {
       access: "login",
+      query: LocaleModel.localeQuery,
       response: { 200: CartModel.cart },
       mcp: {
         name: "get_cart",
@@ -33,9 +35,9 @@ export const cartRouter = new Elysia({
           "Return the user's cart priced now: lines with their issue (UNAVAILABLE, INSUFFICIENT_STOCK), the discount code and why it does not apply, totals in euro cents, and blockedBy, the reason checkout would refuse (null when ready).",
       },
     },
-    async ({ set, user }) => {
+    async ({ query, set, user }) => {
       set.headers["cache-control"] = "private, no-store";
-      return await cartService.get(user.id);
+      return await cartService.get({ ...query, userId: user.id });
     },
   )
   .patch(
@@ -43,6 +45,7 @@ export const cartRouter = new Elysia({
     {
       access: "login",
       body: CartModel.patchBody,
+      query: LocaleModel.localeQuery,
       response: { 200: CartModel.cart },
       mcp: {
         name: "update_cart",
@@ -51,9 +54,10 @@ export const cartRouter = new Elysia({
           "Change the user's cart in one call. items.set gives the total quantity wanted for each variant (not an increment) and adds missing lines; items.remove drops variants; discountCode applies a code the user gave you, null removes it. All or nothing: a variant not for sale or short of stock refuses the whole call, and the error names it. Unknown, used up or already used codes are refused; a code that does not fit the lines yet is kept with its problem. Code attempts are rate limited: never guess codes.",
       },
     },
-    async ({ body, user, request, server }) =>
+    async ({ body, query, user, request, server }) =>
       await cartService.patch({
         ...body,
+        ...query,
         userId: user.id,
         addedBy: delegatedUsers.get(request)?.agent.id ?? null,
         ip: shopperIp(
@@ -69,10 +73,11 @@ export const cartRouter = new Elysia({
     {
       access: "login",
       body: CartModel.mergeBody,
+      query: LocaleModel.localeQuery,
       response: { 200: CartModel.mergeResult },
     },
-    async ({ body, user }) =>
-      await cartService.merge({ ...body, userId: user.id }),
+    async ({ body, query, user }) =>
+      await cartService.merge({ ...body, ...query, userId: user.id }),
   )
   .post(
     "/checkout",

@@ -17,16 +17,17 @@ import { ProductsToolbar } from "./components/products-toolbar";
 
 export const route = defineRoute("/(dashboard)/products/")
   .config({ mode: "ssr", query: productsQuery, loaderDeps: listQuery })
-  .loader(async ({ headers: { cookie }, query }) => {
+  .loader(async ({ headers: { cookie }, locale: defaultLocale, query }) => {
     const { name, categories: picked, status, stock } = query;
+    const locale = await defaultLocale;
     const [products, categories, facets] = await Promise.all([
       api.products.get.live({
-        query: { ...listQuery(query), skip: 0, take: PAGE_SIZE },
+        query: { ...listQuery(query), locale, skip: 0, take: PAGE_SIZE },
         headers: { cookie },
       }),
-      api.categories.get({ query: { take: 100 }, headers: { cookie } }),
+      api.categories.get({ query: { locale, take: 100 }, headers: { cookie } }),
       api.products.facets.get.live({
-        query: { name, categories: picked, status, stock },
+        query: { locale, name, categories: picked, status, stock },
         headers: { cookie },
       }),
     ]);

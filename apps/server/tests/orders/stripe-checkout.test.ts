@@ -13,6 +13,7 @@ import {
   expectDefined,
   expectNoDrift,
   file,
+  LOCALE,
   mockUtapi,
   verifyEmail,
 } from "../utils/helper";
@@ -118,6 +119,7 @@ describe("Stripe Checkout", () => {
             postalCode: "12345",
             country: "FR",
           },
+          locale: LOCALE,
         },
         {
           headers: {
@@ -174,6 +176,7 @@ describe("Stripe Checkout", () => {
             postalCode: "12345",
             country: "FR",
           },
+          locale: LOCALE,
         },
         {
           headers: {

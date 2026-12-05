@@ -6,19 +6,43 @@ import {
   collectionProductTable,
   productTable,
 } from "../../../../drizzle/schema";
+import { textByLocale } from "../../locales/helpers/translations";
+
+export const withItems = {
+  items: {
+    columns: { productId: true },
+    orderBy: { position: "asc" },
+  },
+  translations: {
+    columns: { locale: true, name: true },
+    orderBy: { locale: "asc" },
+  },
+} as const;
+
+export const shape = ({
+  items,
+  translations,
+  ...collection
+}: {
+  items: { productId: string }[];
+  translations: { locale: string; name: string }[];
+  id: string;
+  handle: string;
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+}) => ({
+  ...collection,
+  name: textByLocale(translations, "name"),
+  productIds: items.map((item) => item.productId),
+});
 
 export async function find(id: string, tx: Tx | typeof db = db) {
   const row = await tx.query.collection.findFirst({
     where: { id },
-    with: {
-      items: { columns: { productId: true }, orderBy: { position: "asc" } },
-    },
+    with: withItems,
   });
-  if (!row) {
-    return;
-  }
-  const { items, ...collection } = row;
-  return { ...collection, productIds: items.map((i) => i.productId) };
+  return row && shape(row);
 }
 
 export async function setProducts(

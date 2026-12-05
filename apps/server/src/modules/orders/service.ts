@@ -32,6 +32,7 @@ import { removeOrdered } from "../carts/helpers/ordered";
 import { DiscountExhausted, DiscountHeld } from "../discounts/errors";
 import { limitAttempts } from "../discounts/helpers/attempts";
 import { readDiscount } from "../discounts/helpers/redeem";
+import { availableLocale } from "../locales/helpers/queries";
 import { InsufficientStock } from "../products/errors";
 import type { uuidGuard } from "../shared";
 import {
@@ -88,10 +89,15 @@ export const orderService = {
   async createCheckout({
     userId,
     ip,
+    locale,
     items,
     shippingAddress,
     discountCode,
   }: OrderModel.checkoutBody & { userId: string; ip?: string | null }) {
+    const unavailable = await availableLocale(locale);
+    if (unavailable) {
+      return unavailable;
+    }
     const variantIds = items.map(({ variantId }) => variantId);
     const readCode = async (tx: Tx | typeof db, lock = false) =>
       discountCode
@@ -108,7 +114,7 @@ export const orderService = {
       }
       return priceCart(
         items,
-        await readCart(db, variantIds),
+        await readCart(db, variantIds, locale),
         await readStock(db, variantIds),
         undefined,
         discount,
@@ -181,7 +187,7 @@ export const orderService = {
           }
           const cart = priceCart(
             items,
-            await readCart(tx, variantIds),
+            await readCart(tx, variantIds, locale),
             await readStock(tx, variantIds),
             new Set(locked.map(({ id }) => id)),
             discount,
@@ -203,6 +209,7 @@ export const orderService = {
           await tx.insert(orderTable).values({
             id: orderId,
             userId,
+            locale,
             stripeSessionId: checkout.id,
             expiresAt,
             subtotalAmount: cart.subtotalAmount,

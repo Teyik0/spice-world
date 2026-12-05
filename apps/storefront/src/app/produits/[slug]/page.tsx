@@ -16,21 +16,32 @@ export const route = defineRoute("/produits/$slug/")
   .config({
     mode: "isr",
     revalidate: 600,
-    tags: ["products"],
+    tags: ["products", "locales"],
     params: t.Object({ slug: t.String({ minLength: 1 }) }),
   })
   .loader(async ({ params }) => {
-    const { data: product, error } = await api.products.slug(params).get();
+    const locales = await api.locales.get();
+    if (locales.error) {
+      throw locales.error;
+    }
+    const locale = locales.data.find(({ isDefault }) => isDefault)?.code ?? "";
+    const { data: product, error } = await api.products
+      .slug(params)
+      .get({ query: { locale } });
     if (error) {
       if (error.status === 404) {
         notFound();
       }
       throw error;
     }
+    if ("translations" in product) {
+      throw new Error("The storefront reads products without a session");
+    }
     const [related, comments] = await Promise.all([
       api.products.get({
         query: {
-          categories: [product.category.name],
+          locale,
+          categories: [product.category.id],
           status: "PUBLISHED",
           take: 5,
         },
@@ -250,7 +261,7 @@ function ProductView({
             <span aria-hidden="true">/</span>
             <Link
               className={crumb}
-              search={{ categories: [product.category.name] }}
+              search={{ categories: [product.category.id] }}
               to="/collection"
             >
               {product.category.name}

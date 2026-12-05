@@ -36,6 +36,12 @@ or {
     message = "Inventory.reserved is derived: only moveStock writes it"
   ),
   written_only_by(
+    table = `productTranslationTable`,
+    columns = `searchConfig`,
+    writer = `writeProductTranslations`,
+    message = "ProductTranslation.c_searchConfig is derived: only writeProductTranslations writes it"
+  ),
+  written_only_by(
     table = `discountCodeTable`,
     columns = `used`,
     writer = `moveUses`,

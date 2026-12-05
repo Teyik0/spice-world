@@ -26,6 +26,7 @@ import { Panel } from "../../components/panel";
 import { ROW_LINK } from "../../components/row-link";
 import { api } from "../../lib/api";
 import { formatAgo, formatCount, formatStock } from "../../lib/format";
+import { useLocales } from "../../lib/locales";
 import type { revenueByPeriod } from "./components/revenue";
 import { Kpis, PERIODS, RevenuePanel } from "./components/revenue";
 import {
@@ -42,10 +43,11 @@ import { isOverdue, OrderStatusBadge } from "./orders/components/order-status";
 
 export const route = defineRoute("/(dashboard)/")
   .config({ mode: "ssr" })
-  .loader(async ({ headers: { cookie } }) => {
+  .loader(async ({ headers: { cookie }, locale: defaultLocale }) => {
+    const locale = await defaultLocale;
     const [orders, products] = await Promise.all([
       api.orders.facets.get.live({ query: {}, headers: { cookie } }),
-      api.products.facets.get.live({ query: {}, headers: { cookie } }),
+      api.products.facets.get.live({ query: { locale }, headers: { cookie } }),
     ]);
     if (orders.error) {
       throw orders.error;
@@ -93,7 +95,7 @@ export const route = defineRoute("/(dashboard)/")
     })();
     const lowStock = (async () => {
       const { error } = await api.products.get.live({
-        query: LOW_STOCK,
+        query: { ...LOW_STOCK, locale },
         headers: { cookie },
       });
       if (error) {
@@ -358,7 +360,10 @@ const levelOf = ({ available, lowStockAt }: Level) =>
   lowStockAt ? Math.min(100, (available / lowStockAt) * 100) : 0;
 
 function LowStock() {
-  const { data, error } = useQuery(api.products.get.live({ query: LOW_STOCK }));
+  const { locale } = useLocales();
+  const { data, error } = useQuery(
+    api.products.get.live({ query: { ...LOW_STOCK, locale } }),
+  );
   return (
     <Panel action={<ViewAll to="/products" />} title="Low Stock">
       {data ? (
