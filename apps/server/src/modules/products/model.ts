@@ -78,6 +78,26 @@ const stockLink = t.Union([
 export type stockLink = UnwrapSchema<typeof stockLink>;
 const variantStock = t.Nullable(t.Array(stockLink, { minItems: 1 }));
 
+export const componentQuantity = t.Integer({
+  minimum: 1,
+  maximum: 1000,
+  description: "Units of the component variant in one unit of the pack",
+});
+const componentLink = t.Object(
+  { variantId: uuid, quantity: componentQuantity },
+  { additionalProperties: false },
+);
+export type componentLink = UnwrapSchema<typeof componentLink>;
+const variantComponents = t.Nullable(
+  t.Refine(
+    t.Array(componentLink, { minItems: 1 }),
+    (components) =>
+      new Set(components.map(({ variantId }) => variantId)).size ===
+      components.length,
+    () => "A variant holds the same component twice",
+  ),
+);
+
 export const stockKey = (link: stockLink) =>
   "ref" in link ? link.ref : link.inventoryId;
 
@@ -252,6 +272,7 @@ const variantCreateBase = {
   currency: t.Optional(currency),
   attributeValueIds: t.Array(uuid),
   stock: variantStock,
+  components: t.Optional(variantComponents),
 };
 
 export const variantCreate = t.Object(variantCreateBase, {
@@ -266,6 +287,7 @@ const variantUpdate = t.Object(
     currency: t.Optional(currency),
     attributeValueIds: t.Optional(t.Array(uuid)),
     stock: t.Optional(variantStock),
+    components: t.Optional(variantComponents),
   },
   { additionalProperties: false },
 );
@@ -405,6 +427,25 @@ export const productListItem = t.Object(
 );
 export type productListItem = UnwrapSchema<typeof productListItem>;
 
+const attributeValues = t.Array(
+  t.Object(
+    { id: uuid, value: t.String(), attributeId: uuid },
+    { additionalProperties: false },
+  ),
+);
+
+const variantComponent = t.Object(
+  {
+    variantId: uuid,
+    quantity: componentQuantity,
+    productName: t.String(),
+    productSlug: t.Nullable(t.String()),
+    sku: t.Nullable(t.String()),
+    attributeValues,
+  },
+  { additionalProperties: false },
+);
+
 const variantResult = t.Object(
   {
     id: uuid,
@@ -422,12 +463,8 @@ const variantResult = t.Object(
         { minItems: 1 },
       ),
     ),
-    attributeValues: t.Array(
-      t.Object(
-        { id: uuid, value: t.String(), attributeId: uuid },
-        { additionalProperties: false },
-      ),
-    ),
+    components: t.Nullable(t.Array(variantComponent, { minItems: 1 })),
+    attributeValues,
   },
   { additionalProperties: false },
 );

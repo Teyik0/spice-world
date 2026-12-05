@@ -91,6 +91,37 @@ export async function find(
               },
             },
           },
+          components: {
+            columns: { componentId: true, quantity: true },
+            orderBy: { componentId: "asc" },
+            with: {
+              component: {
+                columns: { sku: true },
+                with: {
+                  product: {
+                    columns: { name: true, slug: true, status: true },
+                  },
+                  attributeValues: {
+                    columns: { id: true, value: true, attributeId: true },
+                    orderBy: { id: "asc" },
+                  },
+                  stock: {
+                    columns: { inventoryId: true, quantityPerUnit: true },
+                    with: {
+                      inventory: {
+                        columns: {
+                          productId: true,
+                          onHand: true,
+                          reserved: true,
+                          lowStockAt: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
           attributeValues: {
             columns: { id: true, value: true, attributeId: true },
             orderBy: { id: "asc" },
@@ -131,17 +162,31 @@ export async function find(
     inventories: [...inventories.values()].toSorted((a, b) =>
       a.id.localeCompare(b.id),
     ),
-    variants: product.variants.map(({ stock, ...variant }) => {
-      const drawn = stock.map(({ quantityPerUnit, inventory }) => ({
-        quantityPerUnit,
-        productId: inventory.productId,
-        quantity: inventory.onHand - inventory.reserved,
-        lowStockAt: inventory.lowStockAt,
+    variants: product.variants.map(({ stock, components, ...variant }) => {
+      const drawn = [
+        ...Map.groupBy(
+          [
+            ...stock,
+            ...components.flatMap(({ quantity, component }) =>
+              component.stock.map((link) => ({
+                ...link,
+                quantityPerUnit: quantity * link.quantityPerUnit,
+              })),
+            ),
+          ],
+          (link) => link.inventoryId,
+        ).values(),
+      ].map((links) => ({
+        ...(links[0] as (typeof links)[number]).inventory,
+        quantityPerUnit: links.reduce(
+          (sum, link) => sum + link.quantityPerUnit,
+          0,
+        ),
       }));
       const units = drawn.length
         ? Math.min(
-            ...drawn.map(({ quantityPerUnit, quantity }) =>
-              Math.floor(quantity / quantityPerUnit),
+            ...drawn.map(({ quantityPerUnit, onHand, reserved }) =>
+              Math.floor((onHand - reserved) / quantityPerUnit),
             ),
           )
         : null;
@@ -153,12 +198,28 @@ export async function find(
               quantityPerUnit,
             }))
           : null,
+        components: components.length
+          ? components.map(
+              ({
+                componentId,
+                quantity,
+                component: { product: owner, sku, attributeValues },
+              }) => ({
+                variantId: componentId,
+                quantity,
+                productName: owner.name,
+                productSlug: owner.status === "PUBLISHED" ? owner.slug : null,
+                sku,
+                attributeValues,
+              }),
+            )
+          : null,
         available: units,
         stockState: variantState(
           units,
           drawn.some(
-            ({ productId, quantity, lowStockAt }) =>
-              productId === product.id && quantity <= lowStockAt,
+            ({ productId, onHand, reserved, lowStockAt }) =>
+              productId === product.id && onHand - reserved <= lowStockAt,
           ),
         ),
       };

@@ -35,6 +35,7 @@ import {
   productListingTable,
   productTable,
   productVariantTable,
+  variantComponentTable,
 } from "../../../drizzle/schema";
 import { categoryService } from "../categories/service";
 import { CollectionFull } from "../collections/errors";
@@ -43,6 +44,7 @@ import { uploadFileErrStatus } from "../shared";
 import { RELINKED } from "./constants";
 import {
   InsufficientStock,
+  InvalidComponent,
   ProductCategoryNotFound,
   ProductCollectionNotFound,
   ProductHasComments,
@@ -55,12 +57,14 @@ import {
   StockLimitExceeded,
   StockNameTaken,
   VariantAttributeValueNotFound,
+  VariantInPack,
   VariantSkuTaken,
 } from "./errors";
 import { setCollections } from "./helpers/collections";
 import { insertImages, updateImages } from "./helpers/images";
 import {
   available,
+  packsOf,
   refreshListing,
   refreshPerUnit,
   stockRatio,
@@ -69,16 +73,16 @@ import { productPurge } from "./helpers/purge";
 import { find, listedProduct, listingFilters } from "./helpers/queries";
 import { slugOf } from "./helpers/slug";
 import {
-  adjustedConsumers,
-  heldStock,
+  componentIds,
   insertInventories,
   linkedIds,
   lockBulk,
-  lockProducts,
+  lockConsumers,
   lockProductStock,
   relinkedStock,
   stockConflict,
   stockReserved,
+  stockScope,
   writeStock,
 } from "./helpers/stock";
 import { insertVariants, lockVariants } from "./helpers/variants";
@@ -349,43 +353,51 @@ export const productService = {
     }
 
     const id = Bun.randomUUIDv7();
-    const product = await catchConstraints(
-      [
-        ProductNameTaken,
-        VariantSkuTaken,
-        ProductCategoryNotFound,
-        ProductCollectionNotFound,
-        CollectionFull,
-        VariantAttributeValueNotFound,
-        StockNameTaken,
-      ],
-      db.transaction(async (tx) => {
-        const conflict = await stockConflict(tx, {
-          linked: linkedIds(variants),
-        });
-        if (conflict) {
-          return conflict;
-        }
-        await claimUploads(tx, uploads);
-        await tx.insert(productTable).values({
-          id,
-          name,
-          slug: slugOf(name),
-          description,
-          categoryId,
-          status: requestedStatus,
-        });
-        const refs = await insertInventories(tx, id, inventories);
-        await insertImages(tx, id, images, uploads);
-        await insertVariants(tx, id, variants, refs);
-        await refreshPerUnit(tx, [...refs.values(), ...linkedIds(variants)]);
-        await refreshListing(tx, [id]);
-        if (collectionIds) {
-          await setCollections(tx, id, collectionIds);
-        }
-        return await find({ id }, tx);
-      }),
-    );
+    const attempt = () =>
+      catchConstraints(
+        [
+          ProductNameTaken,
+          VariantSkuTaken,
+          ProductCategoryNotFound,
+          ProductCollectionNotFound,
+          CollectionFull,
+          VariantAttributeValueNotFound,
+          StockNameTaken,
+          InvalidComponent,
+        ],
+        db.transaction(async (tx) => {
+          const stock = await stockConflict(tx, {
+            linked: linkedIds(variants),
+            components: componentIds(variants),
+          });
+          if (stock === RELINKED || stock instanceof Error) {
+            return stock;
+          }
+          await claimUploads(tx, uploads);
+          await tx.insert(productTable).values({
+            id,
+            name,
+            slug: slugOf(name),
+            description,
+            categoryId,
+            status: requestedStatus,
+          });
+          const refs = await insertInventories(tx, id, inventories);
+          await insertImages(tx, id, images, uploads);
+          await insertVariants(tx, id, variants, refs, stock.owners);
+          await refreshPerUnit(tx, [...refs.values(), ...stock.locked]);
+          await refreshListing(tx, [id]);
+          if (collectionIds) {
+            await setCollections(tx, id, collectionIds);
+          }
+          return await find({ id }, tx);
+        }),
+      );
+    let product = await attempt();
+    while (product === RELINKED) {
+      // biome-ignore lint/performance/noAwaitInLoops: an attempt starts once the previous one rolled back
+      product = await attempt();
+    }
     if (product instanceof Error) {
       return product;
     }
@@ -486,103 +498,108 @@ export const productService = {
       categoryChanged ? current.variants : relinkedVariants
     ).map((variant) => variant.id);
 
-    const held = heldStock(current, vOps, stockOps, requestedStatus);
-    const linked = linkedIds([
-      ...(vOps?.create ?? []),
-      ...(vOps?.update ?? []),
-    ]);
+    const deletedImages = iOps?.delete ?? [];
+    const retiredImages = current.images
+      .filter(({ id: imageId }) =>
+        [...deletedImages, ...replacements.keys()].includes(imageId),
+      )
+      .flatMap((image) => [image.keyThumb, image.keyMedium, image.keyLarge]);
+    const { restocked, packsStale, ...scope } = stockScope(current, {
+      vOps,
+      stockOps,
+      requestedStatus,
+      name,
+      categoryId,
+    });
     let consumers: string[] = [];
 
-    const outcome = await catchConstraints(
-      [
-        ProductNameTaken,
-        VariantSkuTaken,
-        ProductCategoryNotFound,
-        ProductCollectionNotFound,
-        CollectionFull,
-        VariantAttributeValueNotFound,
-        InsufficientStock,
-        StockLimitExceeded,
-        StockNameTaken,
-        StockInUse,
-      ],
-      db.transaction(async (tx) => {
-        const conflict = await stockConflict(tx, {
-          held,
-          linked,
-          deletedVariants: vOps?.delete,
-          relabeled,
-          updated: vOps?.update?.map((variant) => variant.id),
-          deletedStocks: stockOps?.delete,
-        });
-        if (conflict) {
-          return conflict;
-        }
-        await lockProducts(tx, [
-          id,
-          ...(await adjustedConsumers(tx, stockOps?.update ?? [])),
-        ]);
-        const [updated] = await tx
-          .update(productTable)
-          .set({
-            ...(name && { name, slug: slugOf(name) }),
-            description,
-            categoryId,
-            status: requestedStatus,
-            version: expectedVersion + 1,
-          })
-          .where(
-            and(
-              eq(productTable.id, id),
-              eq(productTable.version, expectedVersion),
-            ),
-          )
-          .returning({ id: productTable.id, name: productTable.name });
-        // Everything above was validated against this version. Nothing written yet: safe to return.
-        if (!updated) {
-          return new ProductVersionConflict();
-        }
-
-        if (uploads.length) {
-          await claimUploads(tx, uploads);
-        }
-        const deletedImages = iOps?.delete ?? [];
-        await enqueueImageCheck(
-          tx,
-          current.images
-            .filter(
-              (image) =>
-                deletedImages.includes(image.id) || replacements.has(image.id),
+    const attempt = () =>
+      catchConstraints(
+        [
+          ProductNameTaken,
+          VariantSkuTaken,
+          ProductCategoryNotFound,
+          ProductCollectionNotFound,
+          CollectionFull,
+          VariantAttributeValueNotFound,
+          InsufficientStock,
+          StockLimitExceeded,
+          StockNameTaken,
+          StockInUse,
+          VariantInPack,
+          InvalidComponent,
+        ],
+        db.transaction(async (tx) => {
+          const stock = await stockConflict(tx, { ...scope, relabeled });
+          if (stock === RELINKED || stock instanceof Error) {
+            return stock;
+          }
+          const { packed, shown } = await lockConsumers(tx, id, {
+            restocked,
+            updates: stockOps?.update,
+            packsStale,
+          });
+          const [updated] = await tx
+            .update(productTable)
+            .set({
+              ...(name && { name, slug: slugOf(name) }),
+              description,
+              categoryId,
+              status: requestedStatus,
+              version: expectedVersion + 1,
+            })
+            .where(
+              and(
+                eq(productTable.id, id),
+                eq(productTable.version, expectedVersion),
+              ),
             )
-            .flatMap((image) => [
-              image.keyThumb,
-              image.keyMedium,
-              image.keyLarge,
-            ]),
-          MAX_CDN_AGE_MINUTES, // a cached copy may still show the image
-        );
-        if (deletedImages.length) {
-          await tx
-            .delete(imageTable)
-            .where(inArray(imageTable.id, deletedImages));
-        }
-        await updateImages(tx, updatedImages, replacements);
-        await insertImages(tx, updated.id, createdImages, uploads);
+            .returning({ id: productTable.id, name: productTable.name });
+          // Everything above was validated against this version. Nothing written yet: safe to return.
+          if (!updated) {
+            return new ProductVersionConflict();
+          }
 
-        consumers = await writeStock(tx, id, {
-          vOps,
-          stockOps,
-          unlinked: categoryChanged ? current.variants : relinkedVariants,
-          relinked: relinkedVariants,
-          touched: [...held, ...linked],
-        });
-        if (collectionIds) {
-          await setCollections(tx, id, collectionIds);
-        }
+          if (uploads.length) {
+            await claimUploads(tx, uploads);
+          }
+          await enqueueImageCheck(
+            tx,
+            retiredImages,
+            MAX_CDN_AGE_MINUTES, // a cached copy may still show the image
+          );
+          if (deletedImages.length) {
+            await tx
+              .delete(imageTable)
+              .where(inArray(imageTable.id, deletedImages));
+          }
+          await updateImages(tx, updatedImages, replacements);
+          await insertImages(tx, updated.id, createdImages, uploads);
 
-        return (await find({ id }, tx)) as ProductModel.productResult;
-      }),
-    );
+          consumers = [
+            ...shown,
+            ...(await writeStock(tx, id, {
+              vOps,
+              stockOps,
+              unlinked: categoryChanged ? current.variants : relinkedVariants,
+              relinked: relinkedVariants,
+              touched: stock.locked,
+              owners: stock.owners,
+              packs: packed,
+            })),
+          ];
+          if (collectionIds) {
+            await setCollections(tx, id, collectionIds);
+          }
+
+          return (await find({ id }, tx)) as ProductModel.productResult;
+        }),
+      );
+    let outcome = await attempt();
+    while (outcome === RELINKED) {
+      // biome-ignore lint/performance/noAwaitInLoops: an attempt starts once the previous one rolled back
+      outcome = await attempt();
+    }
     const purged = productPurge(
       [id],
       name !== undefined || requestedStatus !== undefined,
@@ -600,6 +617,7 @@ export const productService = {
     ids,
     status: requestedStatus,
   }: ProductModel.bulkPatchBody) {
+    let drawing: string[] = [];
     const attempt = () =>
       db.transaction(async (tx) => {
         const stocks = await lockBulk(tx, ids);
@@ -649,6 +667,10 @@ export const productService = {
           tx,
           stocks.map((stock) => stock.id),
         );
+        drawing = await packsOf(
+          tx,
+          inArray(variantComponentTable.componentProductId, ids),
+        );
         return { count: products.length };
       });
     let outcome = await attempt();
@@ -656,13 +678,22 @@ export const productService = {
       // biome-ignore lint/performance/noAwaitInLoops: an attempt starts once the previous one rolled back
       outcome = await attempt();
     }
-    return purgeOnSuccess(outcome, productPurge(ids, true));
+    const purged = productPurge(ids, true);
+    return purgeOnSuccess(outcome, {
+      ...purged,
+      stale: [
+        ...purged.stale,
+        ...drawing
+          .filter((consumer) => !ids.includes(consumer))
+          .map(tag.product),
+      ],
+    });
   },
 
   async delete({ id }: uuidGuard) {
     const attempt = () =>
       catchConstraints(
-        [ProductHasComments, ProductStockShared],
+        [ProductHasComments, ProductStockShared, VariantInPack],
         db.transaction(async (tx) => {
           const stocks = await lockProductStock(tx, [id]);
           await lockVariants(tx, eq(productVariantTable.productId, id));

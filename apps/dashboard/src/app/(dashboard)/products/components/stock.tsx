@@ -22,6 +22,7 @@ import { compact } from "./operations";
 
 type Product = ProductModel.productResult;
 type Attribute = Product["category"]["attributes"][number];
+type Variant = Product["variants"][number];
 type Update = NonNullable<ProductModel.variantOperations["update"]>[number];
 
 export const DIMENSIONS = InventoryModel.stockDimension.anyOf.map(
@@ -67,6 +68,13 @@ export const stockDraft = t.Object({
         t.Object({
           stock: t.String(),
           quantityPerUnit: InventoryModel.quantityPerUnit,
+        }),
+      ),
+      components: t.Array(
+        t.Object({
+          variantId: t.String(),
+          quantity: ProductModel.componentQuantity,
+          label: t.String(),
         }),
       ),
     }),
@@ -159,7 +167,7 @@ export const stockDraftOf = (product?: Product): StockDraft => {
     return { layout: "VARIANT", dimension: "COUNT", stocks: [], variants: [] };
   }
   const variants = product.variants.map(
-    ({ id, price, stock, attributeValues }) => ({
+    ({ id, price, stock, components, attributeValues }) => ({
       id,
       deleted: false,
       attributeValueIds: attributeValues.map((value) => value.id),
@@ -168,6 +176,13 @@ export const stockDraftOf = (product?: Product): StockDraft => {
         stock: inventoryId,
         quantityPerUnit,
       })),
+      components: (components ?? []).map(
+        ({ variantId, quantity, productName, ...variant }) => ({
+          variantId,
+          quantity,
+          label: componentLabel(productName, variant),
+        }),
+      ),
     }),
   );
   const { attributes } = product.category;
@@ -202,7 +217,30 @@ export const newRow = (): Row => ({
   attributeValueIds: [],
   price: Number.NaN,
   links: [],
+  components: [],
 });
+
+const componentLabel = (
+  productName: string,
+  { attributeValues, sku }: Pick<Variant, "attributeValues" | "sku">,
+) =>
+  [productName, attributeValues.map(({ value }) => value).join(" · ") || sku]
+    .filter(Boolean)
+    .join(" · ");
+
+const componentsOf = ({ components }: Row) =>
+  components.length
+    ? components.map(({ variantId, quantity }) => ({ variantId, quantity }))
+    : null;
+
+const sameComponents = (a: Row["components"], b: Row["components"]) =>
+  a.length === b.length &&
+  a.every((held) =>
+    b.some(
+      ({ variantId, quantity }) =>
+        variantId === held.variantId && quantity === held.quantity,
+    ),
+  );
 
 export const newStock = (stock: Partial<Stock> = {}): Stock => ({
   key: crypto.randomUUID(),
@@ -573,6 +611,9 @@ export function stockOperations(product: Product, draft: StockDraft) {
         attributeValueIds: row.attributeValueIds,
       }),
       ...(!sameLinks(row.links, was.links) && { stock: linksOf(row) }),
+      ...(!sameComponents(row.components, was.components) && {
+        components: componentsOf(row),
+      }),
     };
     return Object.keys(fields).length ? [{ id: row.id, ...fields }] : [];
   });
@@ -601,6 +642,7 @@ export function stockOperations(product: Product, draft: StockDraft) {
           attributeValueIds: row.attributeValueIds,
           price: row.price,
           stock: linksOf(row),
+          components: componentsOf(row),
         })),
       delete: draft.variants.flatMap(({ id, deleted }) =>
         id && deleted ? [id] : [],
@@ -621,9 +663,30 @@ export const postBodyOf = (
       attributeValueIds: row.attributeValueIds,
       price: row.price,
       stock: linksOf(row),
+      components: componentsOf(row),
     })),
   };
 };
+
+export const withComponent = (
+  row: Row,
+  component: Product,
+  variant: Variant,
+): Row["components"] =>
+  row.components.some(({ variantId }) => variantId === variant.id)
+    ? row.components.map((held) =>
+        held.variantId === variant.id
+          ? { ...held, quantity: held.quantity + 1 }
+          : held,
+      )
+    : [
+        ...row.components,
+        {
+          variantId: variant.id,
+          quantity: 1,
+          label: componentLabel(component.name, variant),
+        },
+      ];
 
 export const availableOf = (row: Row, stocks: Stock[]) =>
   row.links.length
