@@ -1,5 +1,5 @@
 import type { db, Tx } from "@spice-world/server/lib/db";
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 import {
   cartItemTable,
@@ -7,6 +7,7 @@ import {
   discountCodeTable,
   imageTable,
   productTable,
+  productVariantTable,
 } from "../../../../drizzle/schema";
 import { DiscountNotApplicable } from "../../discounts/errors";
 import { readDiscount } from "../../discounts/helpers/redeem";
@@ -21,6 +22,19 @@ import {
 } from "../../orders/helpers/cart";
 import { InsufficientStock } from "../../products/errors";
 import type * as CartModel from "../model";
+
+export const liveVariants = (tx: Tx | typeof db, variantIds: string[]) =>
+  tx
+    .select({ id: productVariantTable.id })
+    .from(productVariantTable)
+    .innerJoin(productTable, eq(productTable.id, productVariantTable.productId))
+    .where(
+      and(
+        inArray(productVariantTable.id, variantIds),
+        eq(productTable.status, "PUBLISHED"),
+      ),
+    )
+    .orderBy(asc(productVariantTable.id));
 
 export const readItems = (tx: Tx | typeof db, userId: string) =>
   tx
@@ -126,11 +140,23 @@ export async function readPricedCart(
   tx: Tx | typeof db,
   userId: string,
 ): Promise<CartModel.cart> {
-  const items = await readItems(tx, userId);
   const code = await readCode(tx, userId);
+  return await priceItems(
+    tx,
+    await readItems(tx, userId),
+    code ? { code, userId } : undefined,
+  );
+}
+
+export async function priceItems(
+  tx: Tx | typeof db,
+  items: { variantId: string; quantity: number; addedBy: string | null }[],
+  applied?: { code: string; userId: string },
+): Promise<CartModel.cart> {
   const { lines, issues } = await checkItems(tx, items);
   const sellable = lines.filter(({ variantId }) => !issues.has(variantId));
-  const quoted = code ? await quoteCode(tx, userId, code, sellable) : undefined;
+  const quoted =
+    applied && (await quoteCode(tx, applied.userId, applied.code, sellable));
   const totals =
     quoted && !(quoted instanceof Error) ? quoted : sumLines(sellable);
   const discountOf = new Map(
@@ -166,7 +192,7 @@ export async function readPricedCart(
       issue: issueOf(issues.get(line.variantId)),
       addedBy: addedByOf.get(line.variantId) ?? null,
     })),
-    discount: code ? { code, problem } : null,
+    discount: applied ? { code: applied.code, problem } : null,
     subtotalAmount: totals.subtotalAmount,
     discountAmount: totals.discountAmount,
     shippingAmount: totals.shippingAmount,
