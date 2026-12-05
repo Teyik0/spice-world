@@ -920,12 +920,17 @@ export const verificationTokenTable = pgTable(
   ],
 );
 
-export const collectionTable = pgTable("Collection", {
-  id: uuid().primaryKey(),
-  version: integer().notNull().default(1),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const collectionTable = pgTable(
+  "Collection",
+  {
+    id: uuid().primaryKey(),
+    handle: text().notNull(),
+    version: integer().notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [uniqueIndex("Collection_handle_key").on(table.handle)],
+);
 
 export const collectionProductTable = pgTable(
   "CollectionProduct",
@@ -1479,7 +1484,6 @@ export const collectionTranslationTable = pgTable(
   {
     collectionId: uuid().notNull(),
     locale: text().notNull(),
-    handle: text().notNull(),
     name: text().notNull(),
   },
   (table) => [
@@ -1495,10 +1499,6 @@ export const collectionTranslationTable = pgTable(
       .onUpdate("cascade")
       .onDelete("cascade"),
     localeReference(table, "CollectionTranslation"),
-    uniqueIndex("CollectionTranslation_locale_handle_key").on(
-      table.locale,
-      table.handle,
-    ),
   ],
 );
 
